@@ -13,15 +13,16 @@ six hours of pump.fun bonding-curve replay, ranked on net PnL.
 Bonding curves mostly fade, but a minority spike hard first. The bot rides
 that asymmetry instead of predicting which coin graduates:
 
-- **Entry** — only coins with broad, buy-dominated flow: many distinct
-  buyers, little sell volume, no single whale dominating, real SOL already
-  in the curve, and a price rising but not yet vertical or rolling over.
-- **Scale-in** — one batch's buy is capped at a small share of the real
-  reserve, so a working position is topped up over later batches while flow
+- **Entry** — only a dense, heavy buy burst on a coin that already holds
+  real reserves: dozens of buys and double-digit SOL of buy volume inside a
+  few minutes, many distinct buyers, strong short-window momentum, and a
+  price not yet vertical. Birth sniping was tested and dropped: a batch is
+  one slot, and the birth slot already contains the whole initial pump.
+- **Scale-in** — at most one small add, only to a clear winner while flow
   keeps confirming; never averaging down, never chasing a spike.
-- **Exit** — a take-profit ladder into strength, a trailing stop once a
-  position has run, a hard stop, and stagnation/time exits, because holding
-  a faded curve is where paper PnL goes to die.
+- **Exit** — fast take-profits into strength (half out early, the rest on a
+  spike or a tight trailing stop), a hard stop, and stagnation/time exits,
+  because holding a faded curve is where paper PnL goes to die.
 - **Guardrails** — a mint is never re-entered after exit, so the
   distinct-coin count keeps climbing; entry filters relax late in the
   window if that count is short, and position sizing keeps drawdown bounded.
