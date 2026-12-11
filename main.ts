@@ -60,6 +60,7 @@ interface Held {
   tookProfit: boolean;
   adds: number;
   lastAddSlot: number;
+  lastSellSlot: number;
 }
 
 const tracks = new Map<string, Track>();
@@ -152,10 +153,12 @@ function entryScore(mint: string, slot: number, relax: number): Candidate | null
   // pulled in real SOL within ~150 slots, with almost no selling yet, is
   // bought immediately at whatever the per-batch cap allows (the cap is
   // small this early; scale-ins below build the position as reserves grow).
-  if (age <= 150 && realSol >= 1.2 && realSol <= 30) {
+  if (age <= 150 && realSol >= 1.2 && realSol <= 9) {
     const flow = flowStats(t, slot, 375);
-    if (flow.buys >= 1 && flow.buys <= 14 && flow.sellSol <= 0.25 * flow.buySol) {
-      return { mint, score: 3 + Math.min(realSol, 10) / 10, realSol, momentum: 0, snipe: true };
+    if (flow.buys >= 1 && flow.buys <= 9 && flow.sellSol <= 0.25 * flow.buySol) {
+      // Youngest, least-run coins first: every extra buy before ours is
+      // price we pay for someone else's entry.
+      return { mint, score: 3 - realSol / 20 - age / 1000, realSol, momentum: 0, snipe: true };
     }
     return null; // young but not clean: do not fall through to momentum
   }
@@ -248,7 +251,7 @@ await runBot({
       }
       if (fill.side === 'buy' && fill.status === 'filled' && !heldInfo.has(fill.mint)) {
         heldInfo.set(fill.mint, {
-          entrySlot: slot, peakRatio: 1, tookProfit: false, adds: 0, lastAddSlot: slot,
+          entrySlot: slot, peakRatio: 1, tookProfit: false, adds: 0, lastAddSlot: slot, lastSellSlot: -10000,
         });
       }
     }
@@ -274,7 +277,7 @@ await runBot({
       if (pendingSell.has(mint)) continue;
       const curve = state.curves.get(mint);
       const info = heldInfo.get(mint) ?? {
-        entrySlot: slot, peakRatio: 1, tookProfit: false, adds: 0, lastAddSlot: slot,
+        entrySlot: slot, peakRatio: 1, tookProfit: false, adds: 0, lastAddSlot: slot, lastSellSlot: -10000,
       };
       heldInfo.set(mint, info);
       const age = slot - info.entrySlot;
@@ -289,15 +292,20 @@ await runBot({
       const quietFor = t === undefined ? age : slot - t.lastTradeSlot;
 
       let sellFraction = 0;
-      if (ratio >= 2.4) sellFraction = 1; // bank a moonshot whole
-      else if (ratio >= 1.5 && !info.tookProfit) sellFraction = 0.5; // ladder out
-      else if (info.peakRatio >= 1.22 && ratio <= info.peakRatio * 0.84) sellFraction = 1;
-      else if (ratio <= 0.82) sellFraction = 1; // hard stop, wide enough for curve noise
-      else if (age >= 2100) sellFraction = 1; // ~14 minutes is an eternity here
-      else if (age >= 750 && ratio < 1.04) sellFraction = 1; // stagnation
+      if (ratio >= 1.55) sellFraction = 1; // bank a spike whole
+      else if (ratio >= 1.3 && !info.tookProfit) sellFraction = 0.5; // ladder out
+      else if (info.peakRatio >= 1.07 && ratio <= info.peakRatio * 0.94) sellFraction = 1;
+      else if (ratio <= 0.84) sellFraction = 1; // hard stop, wide enough for curve noise
+      else if (age >= 1200) sellFraction = 1; // ~8 minutes is an eternity here
+      else if (age >= 450 && ratio < 1.03) sellFraction = 1; // stagnation
       else if (age >= 300 && quietFor >= 450 && ratio < 1.1) sellFraction = 1;
 
+      // A curve that cannot fill a sell (completed, drained) must not be
+      // retried every batch: cool down between attempts.
+      if (curve !== undefined && curve.complete) sellFraction = 0;
+      if (slot - info.lastSellSlot < 240) sellFraction = 0;
       if (sellFraction > 0 && pos.token_amount > 0n) {
+        info.lastSellSlot = slot;
         const amount = sellFraction >= 1
           ? pos.token_amount
           : (pos.token_amount * BigInt(Math.round(sellFraction * 100))) / 100n;
