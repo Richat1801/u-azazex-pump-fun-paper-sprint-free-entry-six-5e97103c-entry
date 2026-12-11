@@ -148,38 +148,28 @@ function entryScore(mint: string, slot: number, relax: number): Candidate | null
 
   const realSol = last.realSol;
 
-  // Snipe lane: the cheapest moment on a bonding curve is its first slots,
-  // before the crowd's buys walk the price up. A coin that has already
-  // pulled in real SOL within ~150 slots, with almost no selling yet, is
-  // bought immediately at whatever the per-batch cap allows (the cap is
-  // small this early; scale-ins below build the position as reserves grow).
-  if (age <= 150 && realSol >= 1.2 && realSol <= 9) {
-    const flow = flowStats(t, slot, 375);
-    if (flow.buys >= 1 && flow.buys <= 9 && flow.sellSol <= 0.25 * flow.buySol) {
-      // Youngest, least-run coins first: every extra buy before ours is
-      // price we pay for someone else's entry.
-      return { mint, score: 3 - realSol / 20 - age / 1000, realSol, momentum: 0, snipe: true };
-    }
-    return null; // young but not clean: do not fall through to momentum
-  }
-  if (age < 8) return null;
-  const minReal = 25 - 22 * relax;
-  if (realSol < minReal || realSol > 75 + 40 * relax) return null;
+  // No birth sniping: a batch is one slot, and the birth slot already
+  // contains the whole initial pump, so a "snipe" fills at the top of it.
+  // The lane that survives local grading is a dense, heavy buy burst on a
+  // coin that already holds real reserves (below).
+  if (age < 30) return null;
+  const minReal = 6 - 4 * relax;
+  if (realSol < minReal || realSol > 16 + 30 * relax) return null;
 
   const flow = flowStats(t, slot, 375);
-  if (flow.buys < 28 - Math.round(18 * relax)) return null;
-  if (flow.buyers < 12 - Math.round(7 * relax)) return null;
-  if (flow.buySol < 12 - 10 * relax) return null;
-  if (flow.sellSol > (0.5 + 0.3 * relax) * flow.buySol) return null;
+  if (flow.buys < 36 - Math.round(22 * relax)) return null;
+  if (flow.buyers < 14 - Math.round(8 * relax)) return null;
+  if (flow.buySol < 12 - 9 * relax) return null;
+  if (flow.sellSol > (0.8 + 0.2 * relax) * flow.buySol) return null;
   if (flow.biggestBuy > 0.62 * flow.buySol && flow.buys < 14) return null;
 
   const ref = priceAgo(t, slot, 225);
   if (!(ref > 0) || !(last.price > 0)) return null;
   const momentum = last.price / ref - 1;
-  if (momentum < 0.05 - 0.05 * relax) return null;
-  if (momentum > 1.2) return null; // vertical: the exit liquidity is us
+  if (momentum < 0.3 - 0.3 * relax) return null;
+  if (momentum > 2.5) return null; // vertical: the exit liquidity is us
   const peak = recentPeak(t, slot, 375);
-  if (peak > 0 && last.price < peak * (0.93 - 0.1 * relax)) return null; // already rolling over
+  if (peak > 0 && last.price < peak * (0.62 - 0.15 * relax)) return null; // already rolling over
 
   const breadth = Math.min(flow.buyers, 24) / 24;
   const flowRatio = flow.buySol / (flow.buySol + flow.sellSol + 1e-9);
@@ -292,12 +282,12 @@ await runBot({
       const quietFor = t === undefined ? age : slot - t.lastTradeSlot;
 
       let sellFraction = 0;
-      if (ratio >= 1.55) sellFraction = 1; // bank a spike whole
-      else if (ratio >= 1.3 && !info.tookProfit) sellFraction = 0.5; // ladder out
-      else if (info.peakRatio >= 1.07 && ratio <= info.peakRatio * 0.94) sellFraction = 1;
+      if (ratio >= 1.4) sellFraction = 1; // bank a spike whole
+      else if (ratio >= 1.15 && !info.tookProfit) sellFraction = 0.5; // ladder out fast
+      else if (info.peakRatio >= 1.05 && ratio <= info.peakRatio * 0.88) sellFraction = 1;
       else if (ratio <= 0.84) sellFraction = 1; // hard stop, wide enough for curve noise
-      else if (age >= 1200) sellFraction = 1; // ~8 minutes is an eternity here
-      else if (age >= 450 && ratio < 1.03) sellFraction = 1; // stagnation
+      else if (age >= 3000) sellFraction = 1; // ~20 minutes is an eternity here
+      else if (age >= 900 && ratio < 1.0) sellFraction = 1; // stagnation
       else if (age >= 300 && quietFor >= 450 && ratio < 1.1) sellFraction = 1;
 
       // A curve that cannot fill a sell (completed, drained) must not be
@@ -382,9 +372,9 @@ await runBot({
         const cap = state.maxBuyLamports(c.mint);
         // Snipes take nearly the whole per-batch cap: it is tiny this early
         // and the price only walks away. Momentum clips stay modest.
-        let size = c.snipe ? (cap * 95n) / 100n : (cap * 7n) / 10n;
+        let size = (cap * 9n) / 10n;
         if (!c.snipe) {
-          const convictionCap = BigInt(Math.round((0.16 + 0.11 * Math.min(c.score, 2.4)) * LAMPORTS));
+          const convictionCap = BigInt(Math.round((0.2 + 0.12 * Math.min(c.score, 2.4)) * LAMPORTS));
           if (size > convictionCap) size = convictionCap;
         }
         if (size < (c.snipe ? 11_000_000n : MIN_BUY)) continue;
