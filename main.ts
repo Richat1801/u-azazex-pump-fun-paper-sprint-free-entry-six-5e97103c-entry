@@ -5,9 +5,11 @@
 // momentum rider built for bonding curves, where the median coin fades fast
 // but a minority spike hard before they do:
 //
-//   * enter only coins with broad, buy-dominated flow (many distinct buyers,
-//     little sell volume, no single whale dominating), real reserves already
-//     in the curve, and a rising-but-not-vertical price;
+//   * enter only coins with broad, buy-dominated flow (a dense burst of
+//     buys from many distinct buyers, heavy buy volume against little sell
+//     volume, no single whale dominating), real reserves already in the
+//     curve, and a price still near its recent peak — strength, not the
+//     first leg down from it;
 //   * scale in over several batches, because one batch's buy is capped at a
 //     small share of the real reserve, while momentum keeps confirming;
 //   * leave quickly: a take-profit ladder into strength, a trailing stop
@@ -24,7 +26,7 @@ import { runBot } from './vendor/makefun-bot.ts';
 
 const LAMPORTS = 1_000_000_000;
 const MIN_BUY = 25_000_000n; // 0.025 SOL: comfortably above the 0.01 round-trip bar
-const MAX_POSITION_COST = 750_000_000n; // 0.75 SOL target ceiling per coin
+const MAX_POSITION_COST = 550_000_000n; // 0.55 SOL target ceiling per coin
 const MAX_NEW_PER_BATCH = 2;
 
 interface Tick {
@@ -143,23 +145,23 @@ function entryScore(mint: string, slot: number, relax: number): Candidate | null
   if (age < 8 || age > 9000) return null;
 
   const realSol = last.realSol;
-  const minReal = 3.5 - 1.8 * relax;
-  if (realSol < minReal || realSol > 110) return null;
+  const minReal = 8 - 5.5 * relax;
+  if (realSol < minReal || realSol > 45 + 65 * relax) return null;
 
   const flow = flowStats(t, slot, 375);
-  if (flow.buys < 7 - Math.round(3 * relax)) return null;
-  if (flow.buyers < 5 - Math.round(2 * relax)) return null;
-  if (flow.buySol < 1.1 - 0.6 * relax) return null;
-  if (flow.sellSol > (0.38 + 0.25 * relax) * flow.buySol) return null;
+  if (flow.buys < 20 - Math.round(13 * relax)) return null;
+  if (flow.buyers < 10 - Math.round(6 * relax)) return null;
+  if (flow.buySol < 6 - 4.8 * relax) return null;
+  if (flow.sellSol > (0.5 + 0.3 * relax) * flow.buySol) return null;
   if (flow.biggestBuy > 0.62 * flow.buySol && flow.buys < 14) return null;
 
   const ref = priceAgo(t, slot, 225);
   if (!(ref > 0) || !(last.price > 0)) return null;
   const momentum = last.price / ref - 1;
-  if (momentum < 0.07 - 0.05 * relax) return null;
-  if (momentum > 1.6) return null; // vertical: the exit liquidity is us
+  if (momentum < 0.05 - 0.05 * relax) return null;
+  if (momentum > 1.2) return null; // vertical: the exit liquidity is us
   const peak = recentPeak(t, slot, 375);
-  if (peak > 0 && last.price < peak * 0.86) return null; // already rolling over
+  if (peak > 0 && last.price < peak * (0.93 - 0.1 * relax)) return null; // already rolling over
 
   const breadth = Math.min(flow.buyers, 24) / 24;
   const flowRatio = flow.buySol / (flow.buySol + flow.sellSol + 1e-9);
@@ -267,12 +269,12 @@ await runBot({
       const quietFor = t === undefined ? age : slot - t.lastTradeSlot;
 
       let sellFraction = 0;
-      if (ratio >= 1.6) sellFraction = 1; // bank a spike whole
+      if (ratio >= 1.55) sellFraction = 1; // bank a spike whole
       else if (ratio >= 1.3 && !info.tookProfit) sellFraction = 0.5; // ladder out
-      else if (info.peakRatio >= 1.18 && ratio <= info.peakRatio * 0.88) sellFraction = 1;
-      else if (ratio <= 0.84) sellFraction = 1; // hard stop
-      else if (age >= 2250) sellFraction = 1; // ~15 minutes is an eternity here
-      else if (age >= 750 && ratio < 1.04) sellFraction = 1; // stagnation
+      else if (info.peakRatio >= 1.07 && ratio <= info.peakRatio * 0.94) sellFraction = 1;
+      else if (ratio <= 0.89) sellFraction = 1; // hard stop
+      else if (age >= 1200) sellFraction = 1; // ~8 minutes is an eternity here
+      else if (age >= 450 && ratio < 1.03) sellFraction = 1; // stagnation
       else if (age >= 300 && quietFor >= 450 && ratio < 1.1) sellFraction = 1;
 
       if (sellFraction > 0 && pos.token_amount > 0n) {
@@ -294,7 +296,7 @@ await runBot({
       for (const [mint, pos] of state.positions) {
         if (pendingSell.has(mint) || pendingBuy.has(mint)) continue;
         const info = heldInfo.get(mint);
-        if (info === undefined || info.adds >= 5) continue;
+        if (info === undefined || info.adds >= 3) continue;
         if (slot - info.entrySlot > 1100 || slot - info.lastAddSlot < 45) continue;
         if (pos.cost_lamports >= MAX_POSITION_COST) continue;
         const curve = state.curves.get(mint);
@@ -309,7 +311,7 @@ await runBot({
         const t = tracks.get(mint);
         if (t === undefined) continue;
         const flow = flowStats(t, slot, 300);
-        if (flow.buys < 5 || flow.sellSol > 0.4 * flow.buySol) continue;
+        if (flow.buys < 12 || flow.sellSol > 0.45 * flow.buySol) continue;
         const cap = state.maxBuyLamports(mint);
         let size = (cap * 9n) / 10n;
         const room = MAX_POSITION_COST - pos.cost_lamports;
