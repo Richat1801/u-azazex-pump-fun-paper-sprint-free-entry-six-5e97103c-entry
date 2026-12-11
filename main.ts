@@ -226,6 +226,11 @@ await runBot({
 
     // ---- register fills: fresh positions get their exit bookkeeping
     for (const fill of batch.fills) {
+      // A buy that never filled did not spend the mint's one entry: let a
+      // later batch try again if the coin still qualifies.
+      if (fill.side === 'buy' && fill.status !== 'filled' && !state.positions.has(fill.mint)) {
+        attempted.delete(fill.mint);
+      }
       if (fill.side === 'buy' && fill.status === 'filled' && !heldInfo.has(fill.mint)) {
         heldInfo.set(fill.mint, {
           entrySlot: slot, peakRatio: 1, tookProfit: false, adds: 0, lastAddSlot: slot,
@@ -272,7 +277,7 @@ await runBot({
       if (ratio >= 1.55) sellFraction = 1; // bank a spike whole
       else if (ratio >= 1.3 && !info.tookProfit) sellFraction = 0.5; // ladder out
       else if (info.peakRatio >= 1.07 && ratio <= info.peakRatio * 0.94) sellFraction = 1;
-      else if (ratio <= 0.89) sellFraction = 1; // hard stop
+      else if (ratio <= 0.84) sellFraction = 1; // hard stop, wide enough for curve noise
       else if (age >= 1200) sellFraction = 1; // ~8 minutes is an eternity here
       else if (age >= 450 && ratio < 1.03) sellFraction = 1; // stagnation
       else if (age >= 300 && quietFor >= 450 && ratio < 1.1) sellFraction = 1;
@@ -282,7 +287,7 @@ await runBot({
           ? pos.token_amount
           : (pos.token_amount * BigInt(Math.round(sellFraction * 100))) / 100n;
         if (amount > 0n) {
-          orders.push({ side: 'sell', mint, token_amount: amount, max_slippage_bps: 2500 });
+          orders.push({ side: 'sell', mint, token_amount: amount, max_slippage_bps: 1500 });
           if (sellFraction < 1) info.tookProfit = true;
           pendingSell.add(mint);
         }
@@ -296,7 +301,7 @@ await runBot({
       for (const [mint, pos] of state.positions) {
         if (pendingSell.has(mint) || pendingBuy.has(mint)) continue;
         const info = heldInfo.get(mint);
-        if (info === undefined || info.adds >= 3) continue;
+        if (info === undefined || info.adds >= 1) continue;
         if (slot - info.entrySlot > 1100 || slot - info.lastAddSlot < 45) continue;
         if (pos.cost_lamports >= MAX_POSITION_COST) continue;
         const curve = state.curves.get(mint);
@@ -307,18 +312,18 @@ await runBot({
         const ratio = pos.cost_lamports > 0n
           ? Number(markValue) / Number(pos.cost_lamports)
           : 1;
-        if (ratio < 0.99 || ratio > 1.45) continue; // never average down, never chase a spike
+        if (ratio < 1.03 || ratio > 1.25) continue; // only press a proven winner, never chase a spike
         const t = tracks.get(mint);
         if (t === undefined) continue;
         const flow = flowStats(t, slot, 300);
-        if (flow.buys < 12 || flow.sellSol > 0.45 * flow.buySol) continue;
+        if (flow.buys < 18 || flow.sellSol > 0.4 * flow.buySol) continue;
         const cap = state.maxBuyLamports(mint);
         let size = (cap * 9n) / 10n;
         const room = MAX_POSITION_COST - pos.cost_lamports;
         if (size > room) size = room;
         if (size < MIN_BUY) continue;
         if (size + state.txFeeLamports() > cashLeft) continue;
-        orders.push({ side: 'buy', mint, quote_lamports: size, max_slippage_bps: 900 });
+        orders.push({ side: 'buy', mint, quote_lamports: size, max_slippage_bps: 450 });
         cashLeft -= size + state.txFeeLamports();
         info.adds += 1;
         info.lastAddSlot = slot;
@@ -348,15 +353,17 @@ await runBot({
       for (const c of candidates) {
         if (opened >= Math.min(openSlots, MAX_NEW_PER_BATCH)) break;
         if (orders.length >= 14) break;
+        if (c.score < 1.55 - 0.55 * relax) continue; // quality floor, not just slot-filling
         const cap = state.maxBuyLamports(c.mint);
-        // First clip: most of the per-batch cap, scaled by conviction, but
+        // First clip: part of the per-batch cap, scaled by conviction, but
         // never more than a modest slice of the bankroll on one coin.
-        let size = (cap * 9n) / 10n;
-        const convictionCap = BigInt(Math.round((0.22 + 0.16 * Math.min(c.score, 2.4)) * LAMPORTS));
+        // Smaller clips pay less curve impact on the way in and out.
+        let size = (cap * 7n) / 10n;
+        const convictionCap = BigInt(Math.round((0.16 + 0.11 * Math.min(c.score, 2.4)) * LAMPORTS));
         if (size > convictionCap) size = convictionCap;
         if (size < MIN_BUY) continue;
         if (size + state.txFeeLamports() > cashLeft) continue;
-        orders.push({ side: 'buy', mint: c.mint, quote_lamports: size, max_slippage_bps: 900 });
+        orders.push({ side: 'buy', mint: c.mint, quote_lamports: size, max_slippage_bps: 450 });
         cashLeft -= size + state.txFeeLamports();
         attempted.add(c.mint);
         opened += 1;
