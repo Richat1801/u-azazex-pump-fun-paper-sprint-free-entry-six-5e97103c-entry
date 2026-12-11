@@ -309,15 +309,17 @@ await runBot({
       }
     }
 
-    // ---- scale-ins: add to a working position while flow still confirms
+    // ---- scale-ins: at most one small add, only to a clear winner.
+    // (Aggressive adding chases the curve top and was the single biggest
+    // loss source in local grading; the first clip is the trade.)
     let cashLeft: bigint = state.freeCashLamports();
     for (const o of orders) cashLeft -= state.txFeeLamports();
     if (orders.length < 14) {
       for (const [mint, pos] of state.positions) {
         if (pendingSell.has(mint) || pendingBuy.has(mint)) continue;
         const info = heldInfo.get(mint);
-        if (info === undefined || info.adds >= 8) continue;
-        if (slot - info.entrySlot > 900 || slot - info.lastAddSlot < 10) continue;
+        if (info === undefined || info.adds >= 1) continue;
+        if (slot - info.entrySlot > 600 || slot - info.lastAddSlot < 60) continue;
         if (pos.cost_lamports >= MAX_POSITION_COST) continue;
         const curve = state.curves.get(mint);
         if (curve === undefined || curve.complete) continue;
@@ -327,11 +329,11 @@ await runBot({
         const ratio = pos.cost_lamports > 0n
           ? Number(markValue) / Number(pos.cost_lamports)
           : 1;
-        if (ratio < 0.94 || ratio > 1.6) continue; // build while it works, never chase a spike
+        if (ratio < 1.15 || ratio > 1.45) continue; // only press a proven winner
         const t = tracks.get(mint);
         if (t === undefined) continue;
         const flow = flowStats(t, slot, 300);
-        if (flow.sellSol > 0.35 * flow.buySol) continue;
+        if (flow.buys < 15 || flow.sellSol > 0.35 * flow.buySol) continue;
         const cap = state.maxBuyLamports(mint);
         let size = (cap * 9n) / 10n;
         const room = MAX_POSITION_COST - pos.cost_lamports;
